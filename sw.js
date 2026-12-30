@@ -1,5 +1,5 @@
 // Bei jeder Änderung an der App VERSION erhöhen, bei neuen Modellen auch MODELLE.
-const VERSION = 'app-2', MODELLE = 'modelle-1';
+const VERSION = 'app-3', MODELLE = 'modelle-1';
 const HUELLE = ['./', 'app.css', 'manifest.webmanifest', 'icons/auto-180.png', 'icons/auto-192.png', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/ort.wasm.min.mjs', 'vendor/ort-wasm-simd-threaded.mjs',
   ...['app', 'belegleser', 'diagramm', 'hilfen', 'ocr', 'ocr-worker', 'speicher', 'verbrauch', 'wischen'].map(n => `js/${n}.js`)];
 

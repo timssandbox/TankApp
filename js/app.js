@@ -2,7 +2,7 @@ import * as db from './speicher.js';
 import { KRAFTSTOFFE, bekannteTankstelle } from './belegleser.js';
 import { liesFoto, ladeErkennung } from './ocr.js';
 import { intervalle, durchschnitt, euro, preisEuro, literpreisSchnitt, kostenJe100 } from './verbrauch.js';
-import { linien, balken, miniLinie, miniBalken } from './diagramm.js';
+import { linien, balken, miniVerlauf } from './diagramm.js';
 import { wischzeile, schliesseZeile } from './wischen.js';
 import { el, symbol, zahl, geld, tag, lies, meldung } from './hilfen.js';
 
@@ -132,20 +132,19 @@ function uebersicht() {
   const zurStatistik = ziel => () => { Object.assign(wahl, { seite: 'diagramme', kraftstoff: '', statistikJahr: wahl.jahr }); oeffne({ bereich: 'statistik' }); document.getElementById(ziel)?.scrollIntoView(); };
   const kennzahl = (name, wert, bild, ziel, zusatz) => el('button', { class: 'karte kachel', onclick: zurStatistik(ziel) }, bild, el('p', { class: 'leise' }, name), el('p', { class: 'wert' }, wert), zusatz && el('p', { class: 'leise' }, zusatz));
   const blau = FARBE['Super E5'], verlauf = iv.map(i => ({ t: +new Date(i.zeitpunkt), y: i.wert }));
-  const abschnitte = zeitabschnitte(wahl.jahr, toyota), jeAbschnitt = f => abschnitte.map(s => summe(toyota.filter(e => e.zeitpunkt.startsWith(s)), f));
   zeichne(
     kopf('Tankbuch', auswahl('Zeitraum', wahl.jahr, [['', 'Gesamt'], ...jahre().map(j => [j, j])], w => { wahl.jahr = w; uebersicht(); }, 'glas pille'), mehr),
     installHinweis, backupHinweis(),
     el('section', { class: 'karte' }, el('button', { class: 'kachel', onclick: zurStatistik('st-verbrauch') }, el('p', { class: 'leise' }, 'Verbrauch Toyota'),
       el('p', { class: 'gross' }, zahl(v, 1), ' ', el('small', {}, 'l/100 km')),
-      miniLinie(verlauf, blau, 52),
+      miniVerlauf(verlauf, blau, { breite: 340, hoehe: 58, glatt: 4, punkteZeigen: true, jahre: true }),
       letztes && el('p', { class: 'leise' }, `Zuletzt ${zahl(letztes.wert, 1)} l/100 km am ${tag(letztes.zeitpunkt)}`)),
       el('button', { class: 'knopf', onclick: () => oeffne({ bereich: 'neu' }) }, symbol('kamera'), 'Neuer Eintrag')),
     el('div', { class: 'raster2' },
-      kennzahl('Tankkosten', geld(summe(toyota, euro), 0), miniBalken(jeAbschnitt(euro), blau), 'st-kosten', 'nur Toyota'),
-      kennzahl('Strecke', `${zahl(summe(toyota, e => e.km), 0)} km`, miniBalken(jeAbschnitt(e => e.km), blau), 'st-strecke'),
-      kennzahl('Kosten je 100 km', v && p ? geld(v * p) : '–', miniLinie(kostenJe100(iv, eintraege).map(i => ({ t: +new Date(i.zeitpunkt), y: i.kosten })), blau), 'st-kosten100', 'Verbrauch × Ø-Preis'),
-      kennzahl('Ø Literpreis', geld(p, 3), miniLinie(toyota.filter(e => e.preis != null).map(e => ({ t: zeit(e), y: preisEuro(e) })), blau), 'st-preis')),
+      kennzahl('Kosten je 100 km', v && p ? geld(v * p) : '–', miniVerlauf(kostenJe100(iv, eintraege).map(i => ({ t: +new Date(i.zeitpunkt), y: i.kosten })), blau, { glatt: 3 }), 'st-kosten100', 'Verbrauch × Ø-Preis'),
+      kennzahl('Ø Literpreis', geld(p, 3), miniVerlauf(toyota.filter(e => e.preis != null).map(e => ({ t: zeit(e), y: preisEuro(e) })), blau), 'st-preis'),
+      kennzahl('Tankkosten', geld(summe(toyota, euro), 0), null, 'st-kosten', 'nur Toyota'),
+      kennzahl('Strecke', `${zahl(summe(toyota, e => e.km), 0)} km`, null, 'st-strecke')),
     el('section', { class: 'karte' }, el('h2', {}, 'Nach Kraftstoff'), KRAFTSTOFFE.map(k => {
       const l = teil.filter(e => e.kraftstoff === k && !fehltBeleg(e));
       return l.length > 0 && el('div', { class: 'reihe' }, el('i', { class: 'farbe', style: `background:${FARBE[k]}` }),

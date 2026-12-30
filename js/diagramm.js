@@ -85,23 +85,25 @@ export function balken({ gruppen, serien, hoehe = 190, ruhetext, einheit }) {
   return el('div', {}, info, g, serien.length > 1 && legende(serien));
 }
 
-/** Kleine Verlaufslinie ohne Achsen. Viele Werte werden zu höchstens 24 Zeitabschnitten gemittelt. */
-export function miniLinie(punkte, farbe, hoehe = 34) {
-  const g = svg('svg', { viewBox: `0 0 120 ${hoehe}`, preserveAspectRatio: 'none', class: 'mini-diagramm', style: `height:${hoehe}px`, 'aria-hidden': 'true' });
-  if (punkte.length < 2) return g;
-  const t0 = Math.min(...punkte.map(p => p.t)), t1 = Math.max(...punkte.map(p => p.t)), n = Math.min(24, punkte.length), f = [];
-  for (const p of punkte) (f[Math.min(n - 1, Math.floor((p.t - t0) / (t1 - t0 || 1) * n))] ??= []).push(p);
-  const w = f.filter(Boolean).map(a => ({ t: a.reduce((s, p) => s + p.t, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }));
-  if (w.length < 2) return g;
-  const a = w[0].t, b = w.at(-1).t, ys = w.map(p => p.y), min = Math.min(...ys), sp = Math.max(...ys) - min || 1;
-  const xy = w.map(p => `${((p.t - a) / (b - a) * 120).toFixed(1)},${(3 + (hoehe - 6) * (1 - (p.y - min) / sp)).toFixed(1)}`);
-  g.append(svg('polygon', { points: `0,${hoehe} ${xy.join(' ')} 120,${hoehe}`, style: `fill:${farbe}`, class: 'flaeche' }), svg('polyline', { points: xy.join(' '), style: `stroke:${farbe}`, class: 'linie', 'vector-effect': 'non-scaling-stroke' }));
-  return g;
-}
+/** Gleitender Mittelwert über benachbarte Werte, an den Rändern mit weniger Nachbarn. */
+const geglaettet = (p, r) => p.map((q, i) => { const n = p.slice(Math.max(0, i - r), i + r + 1); return { t: q.t, y: n.reduce((s, a) => s + a.y, 0) / n.length }; });
 
-export function miniBalken(werte, farbe, hoehe = 34) {
-  const g = svg('svg', { viewBox: `0 0 120 ${hoehe}`, preserveAspectRatio: 'none', class: 'mini-diagramm', style: `height:${hoehe}px`, 'aria-hidden': 'true' });
-  const max = Math.max(...werte, 1), feld = 120 / werte.length, b = feld * 0.68;
-  werte.forEach((w, i) => { if (w > 0) { const h = Math.max(1.5, w / max * hoehe); g.append(svg('rect', { x: feld * i + (feld - b) / 2, y: hoehe - h, width: b, height: h, rx: 1.5, style: `fill:${farbe}` })); } });
+/** Weiche Kurve durch alle Punkte, ohne über Hoch- und Tiefpunkte hinauszuschießen. */
+const kurve = p => p.map(([x, y], i) => {
+  if (!i) return `M${x.toFixed(1)},${y.toFixed(1)}`;
+  const [a, b] = p[i - 1], m = (a + x) / 2;
+  return `C${m.toFixed(1)},${b.toFixed(1)} ${m.toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${y.toFixed(1)}`;
+}).join('');
+
+/** Dezenter Verlauf für die Übersicht. Mit `punkteZeigen` steht jeder Wert als Punkt, die Linie zeigt den Trend. */
+export function miniVerlauf(punkte, farbe, { breite = 150, hoehe = 20, glatt = 1, punkteZeigen = false, jahre = false } = {}) {
+  const unten = jahre ? 14 : 0, g = svg('svg', { viewBox: `0 0 ${breite} ${hoehe + unten}`, class: 'mini-diagramm', 'aria-hidden': 'true' });
+  if (punkte.length < 2) return g;
+  const p = [...punkte].sort((a, b) => a.t - b.t), trend = geglaettet(p, p.length > 20 ? glatt : Math.min(glatt, 1)), ys = (punkteZeigen ? p : trend).map(q => q.y);
+  const t0 = p[0].t, t1 = p.at(-1).t, min = Math.min(...ys), sp = Math.max(...ys) - min || 1;
+  const X = t => 3 + (t - t0) / (t1 - t0 || 1) * (breite - 6), Y = y => 3 + (1 - (y - min) / sp) * (hoehe - 6);
+  if (punkteZeigen) for (const q of p) g.append(svg('circle', { cx: X(q.t).toFixed(1), cy: Y(q.y).toFixed(1), r: 1.7, style: `fill:${farbe}` }));
+  g.append(svg('path', { d: kurve(trend.map(q => [X(q.t), Y(q.y)])), style: `stroke:${farbe}` }));
+  if (jahre) for (const [t, s] of zeitachse(t0, t1)) if (X(t) > 12 && X(t) < breite - 14) g.append(svg('text', { x: X(t), y: hoehe + 11, 'text-anchor': 'middle' }, s));
   return g;
 }
