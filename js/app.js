@@ -3,6 +3,7 @@ import { KRAFTSTOFFE, bekannteTankstelle } from './belegleser.js';
 import { liesFoto, ladeErkennung } from './ocr.js';
 import { intervalle, durchschnitt, euro, preisEuro, literpreisSchnitt, kostenJe100 } from './verbrauch.js';
 import { linien, balken, miniVerlauf } from './diagramm.js';
+import { kilometerstaende, geschaetzt, widerspruch, liesStand } from './kilometerstand.js';
 import { wischzeile, schliesseZeile } from './wischen.js';
 import { el, symbol, zahl, geld, tag, lies, meldung } from './hilfen.js';
 
@@ -144,7 +145,8 @@ function uebersicht() {
       kennzahl('Kosten je 100 km', v && p ? geld(v * p) : '–', miniVerlauf(kostenJe100(iv, eintraege).map(i => ({ t: +new Date(i.zeitpunkt), y: i.kosten })), blau, { glatt: 3 }), 'st-kosten100', 'Verbrauch × Ø-Preis'),
       kennzahl('Ø Literpreis', geld(p, 3), miniVerlauf(toyota.filter(e => e.preis != null).map(e => ({ t: zeit(e), y: preisEuro(e) })), blau), 'st-preis'),
       kennzahl('Tankkosten', geld(summe(toyota, euro), 0), null, 'st-kosten', 'nur Toyota'),
-      kennzahl('Strecke', `${zahl(summe(toyota, e => e.km), 0)} km`, null, 'st-strecke')),
+      el('section', { class: 'karte' }, el('button', { class: 'kachel', onclick: zurStatistik('st-strecke') }, el('p', { class: 'leise' }, 'Strecke'), el('p', { class: 'wert' }, `${zahl(summe(toyota, e => e.km), 0)} km`)),
+        el('button', { class: 'tacho', onclick: standBlatt }, standText()))),
     el('section', { class: 'karte' }, el('h2', {}, 'Nach Kraftstoff'), KRAFTSTOFFE.map(k => {
       const l = teil.filter(e => e.kraftstoff === k && !fehltBeleg(e));
       return l.length > 0 && el('div', { class: 'reihe' }, el('i', { class: 'farbe', style: `background:${FARBE[k]}` }),
@@ -152,6 +154,50 @@ function uebersicht() {
     })),
     el('section', { class: 'karte' }, el('h2', {}, 'Zuletzt getankt'), teil.slice(0, 3).map(zeile)));
 }
+
+// ---------- Kilometerstand ----------
+
+const standAnzeige = s => `${s.genau ? '' : 'ca. '}${zahl(s.wert, 0)} km`;
+
+function standText() {
+  const { staende, letzter } = kilometerstaende(eintraege), s = letzter && staende.get(letzter.id);
+  return s ? ['Kilometerstand', el('br'), standAnzeige(s)] : 'Kilometerstand eintragen';
+}
+
+/** Tacho minus Tageszähler ergibt den Stand beim letzten Tanken. Dort wird er gespeichert. */
+function standBlatt() {
+  const { letzter } = kilometerstaende(eintraege);
+  if (!letzter) return meldung('Lege zuerst einen Eintrag für den Toyota an.');
+  const vorschau = el('p', { class: 'status', 'aria-live': 'polite' });
+  const feld = (name, platz) => { const i = el('input', { inputmode: 'numeric', placeholder: platz, autocomplete: 'off', oninput: pruefe }); return [i, el('label', { class: 'feld' }, el('span', {}, name), i, el('span', { class: 'einheit' }, 'km'))]; };
+  const [tacho, tachoZeile] = feld('Tacho', 'Gesamtstand'), [tages, tagesZeile] = feld('Tageszähler', 'seit dem Tanken');
+  const sichern = el('button', { class: 'knopf', disabled: true, onclick: async () => {
+    const neu = { ...letzter, stand: wert(), geaendert: Date.now() };
+    if (!standOk(neu)) return;
+    sichern.disabled = true;
+    try { await db.sichere(neu); await neuLaden(); d.close(); frisch(); meldung(`Kilometerstand gespeichert.${lueckeText(neu.id)}`); } catch (x) { fehler(x); sichern.disabled = false; }
+  } }, 'Speichern');
+  const wert = () => { const a = liesStand(tacho.value), b = liesStand(tages.value); return a == null || b == null || b > a ? null : a - b; };
+  function pruefe() {
+    const w = wert();
+    sichern.disabled = w == null;
+    vorschau.textContent = w == null ? '' : `Stand beim letzten Tanken am ${tag(letzter.zeitpunkt)}: ${zahl(w, 0)} km`;
+  }
+  const d = blatt(el('h2', {}, 'Kilometerstand'), el('p', { class: 'leise' }, 'Lies beide Werte jetzt am Auto ab. Danach zählt die App mit deinen gefahrenen Kilometern weiter.'), tachoZeile, tagesZeile, vorschau, sichern);
+}
+
+function standOk(e) {
+  const w = widerspruch(e, eintraege);
+  return !w || confirm(`Das passt nicht zum Eintrag vom ${tag(w.zeitpunkt)} mit ${zahl(w.stand, 0)} km. Trotzdem speichern?`);
+}
+
+function lueckeText(id) {
+  const l = kilometerstaende(eintraege).luecken.get(id);
+  return !l ? '' : l.km > 0 ? ` ${zahl(l.km, 0)} km sind ohne Eintrag.` : ` Seit dem letzten abgelesenen Stand sind ${zahl(-l.km, 0)} km zu viel eingetragen.`;
+}
+
+const lueckenzeile = (l, bis) => el('div', { class: 'luecke' }, el('b', {}, l.km > 0 ? `${zahl(l.km, 0)} km ohne Eintrag` : `${zahl(-l.km, 0)} km zu viel eingetragen`),
+  el('p', {}, `Zwischen ${tag(l.seit)} und ${tag(bis.zeitpunkt)}, zählt nicht für den Verbrauch`));
 
 // ---------- Backup ----------
 
@@ -317,9 +363,10 @@ function liste() {
   const fuelle = () => {
     const s = wahl.suche.trim().toLowerCase(), f = FILTER[wahl.filter] ?? (e => !wahl.filter || e.kraftstoff === wahl.filter);
     const treffer = eintraege.filter(e => f(e) && (!s || `${titel(e)} ${e.strasse} ${e.ort} ${e.kraftstoff} ${tag(e.zeitpunkt)} ${e.notiz}`.toLowerCase().includes(s)));
+    const luecken = !s && ['', 'toyota'].includes(wahl.filter) ? kilometerstaende(eintraege).luecken : new Map();
     waechter.disconnect();
     feld.replaceChildren(...(treffer.length ? Object.entries(gruppiere(treffer, jahr)).sort((a, b) => b[0] - a[0]).flatMap(([j, l]) =>
-      [el('h3', {}, `${j}, ${l.length} Einträge`), el('section', { class: 'karte' }, l.map(zeile))]) : [el('p', { class: 'karte leise' }, 'Nichts gefunden.')]));
+      [el('h3', {}, `${j}, ${l.length} Einträge`), el('section', { class: 'karte' }, l.map(e => [zeile(e), luecken.has(e.id) && lueckenzeile(luecken.get(e.id), e)]))]) : [el('p', { class: 'karte leise' }, 'Nichts gefunden.')]));
   };
   zeichne(kopf('Einträge'), el('input', { class: 'suche', type: 'search', placeholder: 'Tankstelle, Ort oder Datum', 'aria-label': 'Suche', value: wahl.suche, oninput: e => { wahl.suche = e.target.value; fuelle(); } }),
     el('div', { class: 'filter' }, auswahl('Filter', wahl.filter, [['', 'Alle Einträge'], ['toyota', 'Nur Toyota'], ['andere', 'Andere Fahrzeuge'], ['fehlt', 'Beleg fehlt'], ...KRAFTSTOFFE.map(k => [k, k])], w => { wahl.filter = w; fuelle(); })), feld);
@@ -330,14 +377,14 @@ const zurueckKnopf = () => el('button', { class: 'glas rund', 'aria-label': 'Zur
 
 async function detail(e) {
   const id = e.id;
-  const v = intervalle(eintraege).find(i => i.id === id)?.wert;
+  const v = intervalle(eintraege).find(i => i.id === id)?.wert, stand = kilometerstaende(eintraege).staende.get(id);
   const reihe = (n, w) => w && el('div', { class: 'reihe' }, el('span', {}, n), el('span', {}, w));
   const fotoplatz = el('div');
   zeichne(el('header', { class: 'kopf' }, zurueckKnopf(), el('button', { class: 'glas pille', onclick: () => oeffne({ id, bearbeiten: true, schritte: 2 }) }, fehltBeleg(e) ? 'Beleg nachtragen' : 'Bearbeiten')),
     el('h1', { style: 'margin-bottom:14px' }, titel(e)), fotoplatz,
     el('section', { class: 'karte' }, reihe('Datum', tag(e.zeitpunkt) + (e.uhrzeit ? `, ${e.zeitpunkt.slice(11)} Uhr` : '')), reihe('Kraftstoff', e.kraftstoff), reihe('Menge', e.liter == null ? '–' : `${zahl(e.liter)} l`),
       reihe('Literpreis', geld(e.preis, 3, e.waehrung)), reihe('Betrag', geld(e.betrag, 2, e.waehrung)), e.waehrung !== 'EUR' && reihe('In Euro (ca.)', geld(euro(e)))),
-    el('section', { class: 'karte' }, reihe('Fahrzeug', e.toyota ? 'Toyota' : 'Anderes Fahrzeug'), reihe('Gefahren', e.km == null ? '–' : `${zahl(e.km, 0)} km`), reihe('Verbrauch', v ? `${zahl(v, 1)} l/100 km` : 'nicht berechnet')),
+    el('section', { class: 'karte' }, reihe('Fahrzeug', e.toyota ? 'Toyota' : 'Anderes Fahrzeug'), reihe('Gefahren', e.km == null ? '–' : `${zahl(e.km, 0)} km`), stand && reihe('Kilometerstand', standAnzeige(stand)), reihe('Verbrauch', v ? `${zahl(v, 1)} l/100 km` : 'nicht berechnet')),
     (e.marke || e.ort) && el('section', { class: 'karte' }, reihe('Tankstelle', e.marke), reihe('Straße', e.strasse), reihe('Ort', e.ort)),
     e.notiz && el('section', { class: 'karte' }, el('p', {}, e.notiz)));
   if (!e.foto) return;
@@ -389,7 +436,12 @@ function formular(alt, schritte) {
     felder[k] = () => { i.checked = e[k]; };
     return el('label', { class: 'feld' }, el('span', {}, name), i);
   };
-  const datum = el('input', { type: 'date', max: jetzt().slice(0, 10), oninput: () => { if (datum.value) e.zeitpunkt = datum.value + e.zeitpunkt.slice(10); } });
+  const stand = el('input', { inputmode: 'numeric', autocomplete: 'off', oninput: () => { e.stand = liesStand(stand.value); } });
+  const standzeile = el('label', { class: 'feld' }, el('span', {}, 'Tacho'), stand, el('span', { class: 'einheit' }, 'km'));
+  const standHinweis = el('p', { class: 'leise' }, 'Tacho ist freiwillig. Leer lassen, dann rechnet die App.');
+  const schaetze = () => { const g = geschaetzt(e, eintraege); stand.placeholder = g == null ? 'freiwillig' : `ca. ${zahl(g, 0)}`; };
+  felder.stand = () => { stand.value = e.stand == null ? '' : zahl(e.stand, 0); standzeile.style.display = standHinweis.style.display = e.toyota ? '' : 'none'; };
+  const datum = el('input', { type: 'date', max: jetzt().slice(0, 10), oninput: () => { if (datum.value) e.zeitpunkt = datum.value + e.zeitpunkt.slice(10); schaetze(); } });
   const uhr = el('input', { type: 'time', oninput: () => { e.uhrzeit = !!uhr.value; e.zeitpunkt = e.zeitpunkt.slice(0, 11) + (uhr.value || '12:00'); } });
   felder.zeitpunkt = () => { datum.value = e.zeitpunkt.slice(0, 10); uhr.value = e.uhrzeit ? e.zeitpunkt.slice(11) : ''; };
   const kurs = zahlfeld('1 CHF in Euro', 'kurs', 4, '€');
@@ -401,6 +453,7 @@ function formular(alt, schritte) {
     warnung.hidden = passt;
     warnung.textContent = passt ? '' : 'Menge mal Literpreis ergibt nicht den Betrag. Bitte prüfe die drei Werte.';
     sichern.disabled = e.betrag == null;
+    schaetze();
   }
 
   const zeigeFoto = f => { const u = bildAdresse(f); bildplatz.replaceChildren(el('button', { class: 'foto', 'aria-label': 'Beleg vergrößern', onclick: () => vollbild(u) }, el('img', { src: u, alt: 'Foto des Belegs' }))); };
@@ -444,6 +497,8 @@ function formular(alt, schritte) {
     if (e.betrag == null) return;
     if (eintraege.some(x => x.id !== e.id && x.betrag === e.betrag && x.zeitpunkt.slice(0, 10) === e.zeitpunkt.slice(0, 10)) && !confirm('An diesem Tag gibt es schon einen Eintrag mit demselben Betrag. Trotzdem speichern?')) return;
     if (e.toyota && e.km == null && !alt && !confirm('Es fehlen die gefahrenen Kilometer. Ohne sie gibt es keinen Verbrauch. Trotzdem speichern?')) return;
+    if (!e.toyota) e.stand = null;
+    if (e.stand != null && !standOk(e)) return;
     sichern.disabled = true;
     if (e.quelle === 'kmNotiz') { e.quelle = 'app'; e.notiz = e.notiz.startsWith('Es gibt nur') ? '' : e.notiz; }
     if (!alt || alt.strasse !== e.strasse || alt.ort !== e.ort) {
@@ -459,7 +514,7 @@ function formular(alt, schritte) {
       navigator.storage?.persist?.();
       const v = intervalle(eintraege).find(i => i.id === e.id)?.wert;
       if (alt) zurueck(); else gehe('eintraege');
-      meldung(v ? `Gespeichert. Verbrauch: ${zahl(v, 1)} l/100 km.` : 'Gespeichert.');
+      meldung(`Gespeichert.${v ? ` Verbrauch: ${zahl(v, 1)} l/100 km.` : ''}${e.stand != null ? lueckeText(e.id) : ''}`);
       positionenVerfeinern();
     } catch (x) { fehler(x); sichern.disabled = false; }
   }
@@ -472,7 +527,7 @@ function formular(alt, schritte) {
 
   zeichne(alt ? el('header', { class: 'kopf' }, zurueckKnopf(), el('h1', { style: 'font-size:22px' }, fehltBeleg(alt) ? 'Beleg nachtragen' : 'Bearbeiten')) : kopf('Neuer Eintrag'),
     el('section', { class: 'karte' }, bildplatz, el('div', { class: 'wahl' }, fotoKnopf('Fotografieren', true, ''), fotoKnopf('Foto wählen', false, 'zweit')), status),
-    el('section', { class: 'karte km-karte' }, zahlfeld('Gefahrene Kilometer', 'km', 1, 'km', 'km'), el('p', { class: 'leise' }, 'Seit dem letzten Tanken. Danach den Tageszähler auf null stellen.')),
+    el('section', { class: 'karte km-karte' }, zahlfeld('Gefahrene Kilometer', 'km', 1, 'km', 'km'), el('p', { class: 'leise' }, 'Seit dem letzten Tanken. Danach den Tageszähler auf null stellen.'), standzeile, standHinweis),
     el('section', { class: 'karte' }, el('h2', {}, 'Vom Beleg'),
       el('label', { class: 'feld' }, el('span', {}, 'Datum'), datum), el('label', { class: 'feld' }, el('span', {}, 'Uhrzeit'), uhr),
       wahlfeld('Kraftstoff', 'kraftstoff', KRAFTSTOFFE.map(k => [k, k])), zahlfeld('Menge', 'liter', 2, 'l'), zahlfeld('Literpreis', 'preis', 3, 'je l'), zahlfeld('Betrag', 'betrag', 2, ''),

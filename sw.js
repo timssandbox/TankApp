@@ -1,7 +1,7 @@
 // Bei jeder Änderung an der App VERSION erhöhen, bei neuen Modellen auch MODELLE.
-const VERSION = 'app-3', MODELLE = 'modelle-1';
+const VERSION = 'app-4', MODELLE = 'modelle-1';
 const HUELLE = ['./', 'app.css', 'manifest.webmanifest', 'icons/auto-180.png', 'icons/auto-192.png', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/ort.wasm.min.mjs', 'vendor/ort-wasm-simd-threaded.mjs',
-  ...['app', 'belegleser', 'diagramm', 'hilfen', 'ocr', 'ocr-worker', 'speicher', 'verbrauch', 'wischen'].map(n => `js/${n}.js`)];
+  ...['app', 'belegleser', 'diagramm', 'hilfen', 'kilometerstand', 'ocr', 'ocr-worker', 'speicher', 'verbrauch', 'wischen'].map(n => `js/${n}.js`)];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(HUELLE.map(u => new Request(u, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil((async () => {
