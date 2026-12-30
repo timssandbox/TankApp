@@ -25,6 +25,8 @@ const PFADE = {
   zurueck: 'M15 5l-7 7 7 7',
   zapf: 'M5 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M4 20h11M7 8h5M14 12h2a1 1 0 0 1 1 1v4a1.5 1.5 0 0 0 3 0V9l-3-3',
   frage: 'M9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.2-1.5 2.4M12 18h.01',
+  stift: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  papierkorb: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
   zu: 'M6 6l12 12M18 6L6 18',
 };
 export const symbol = name => svg('svg', { viewBox: '0 0 24 24', class: 'symbol', 'aria-hidden': 'true' }, svg('path', { d: PFADE[name] }));

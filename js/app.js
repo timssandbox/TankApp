@@ -1,8 +1,9 @@
 import * as db from './speicher.js';
 import { KRAFTSTOFFE, bekannteTankstelle } from './belegleser.js';
 import { liesFoto, ladeErkennung } from './ocr.js';
-import { intervalle, durchschnitt, euro, preisEuro, literpreisSchnitt } from './verbrauch.js';
-import { linien, balken } from './diagramm.js';
+import { intervalle, durchschnitt, euro, preisEuro, literpreisSchnitt, kostenJe100 } from './verbrauch.js';
+import { linien, balken, miniLinie, miniBalken } from './diagramm.js';
+import { wischzeile, schliesseZeile } from './wischen.js';
 import { el, symbol, zahl, geld, tag, lies, meldung } from './hilfen.js';
 
 const FARBE = { 'Super E5': 'var(--e5)', 'Super E10': 'var(--e10)', 'Super Plus': 'var(--plus)', 'Diesel': 'var(--diesel)' };
@@ -28,11 +29,48 @@ async function neuLaden() {
 
 const BEREICHE = [['uebersicht', 'Übersicht'], ['statistik', 'Statistik'], ['eintraege', 'Einträge'], ['neu', 'Neu']];
 
+// Jede Unterseite ist ein Schritt im Browserverlauf. Dadurch funktioniert auf dem iPhone
+// das normale Wischen vom linken Rand, um zurückzugehen.
+history.scrollRestoration = 'manual';
+const ort = () => history.state ?? { bereich: 'uebersicht' };
+
+function zeige(o = ort()) {
+  bereich = o.bereich;
+  leiste.replaceChildren(...BEREICHE.map(([id, name]) => el('button', { 'aria-current': id === bereich ? 'page' : null, onclick: () => gehe(id) }, symbol(id), name)));
+  const e = o.id && eintraege.find(x => x.id === o.id);
+  if (e && o.bearbeiten) formular(e, o.schritte);
+  else if (e) detail(e);
+  else ({ uebersicht, statistik, eintraege: liste, neu: () => formular() })[bereich]();
+  scrollTo(0, o.y ?? 0);
+}
+
+/** Wechselt den Bereich, ohne einen Schritt zum Zurückwischen anzulegen. */
 function gehe(ziel) {
-  bereich = ziel;
-  leiste.replaceChildren(...BEREICHE.map(([id, name]) => el('button', { 'aria-current': id === ziel ? 'page' : null, onclick: () => gehe(id) }, symbol(id), name)));
-  ({ uebersicht, statistik, eintraege: liste, neu: () => formular() })[ziel]();
-  scrollTo(0, 0);
+  history.replaceState({ bereich: ziel }, '');
+  zeige();
+}
+
+/** Öffnet eine Unterseite und merkt sich die Stelle, an die „Zurück“ führt. */
+function oeffne(ziel) {
+  history.replaceState({ ...ort(), y: scrollY }, '');
+  history.pushState({ bereich, ...ziel }, '');
+  zeige();
+}
+
+const zurueck = (schritte = 1) => history.go(-schritte);
+addEventListener('popstate', () => {
+  const foto = document.querySelector('dialog.voll');
+  if (foto) return foto.close(); // die Seite darunter samt Eingaben bleibt stehen
+  document.querySelectorAll('dialog').forEach(d => d.close());
+  zeige();
+});
+
+/** Zeichnet die aktuelle Seite mit neuen Daten und bleibt an derselben Stelle. */
+const frisch = () => zeige({ ...ort(), y: scrollY });
+
+async function entferne(e, danach) {
+  if (!confirm(`Eintrag vom ${tag(e.zeitpunkt)} endgültig löschen?${e.foto ? ' Das Belegfoto wird mit gelöscht.' : ''}`)) return;
+  try { await db.loesche(e.id); await neuLaden(); danach(); meldung('Eintrag gelöscht.'); } catch (x) { fehler(x); }
 }
 
 const zeichne = (...k) => { raeumeAuf(); inhalt.replaceChildren(...k.flat(2).filter(Boolean)); };
@@ -53,6 +91,7 @@ const waechter = new IntersectionObserver(sichtbar => {
   }
 }, { rootMargin: '300px' });
 function raeumeAuf() {
+  schliesseZeile();
   adressen.forEach(URL.revokeObjectURL);
   adressen = [];
   waechter.disconnect();
@@ -63,11 +102,12 @@ function raeumeAuf() {
 function zeile(e) {
   const mini = el('div', { class: 'mini', 'data-id': e.id }, symbol(fehltBeleg(e) ? 'frage' : 'zapf'));
   if (e.foto) waechter.observe(mini);
-  return el('button', { class: 'zeile', onclick: () => detail(e.id) }, mini, el('div', {},
+  const inhalt = el('button', { class: 'zeile', onclick: () => oeffne({ id: e.id }) }, mini, el('div', {},
     el('div', { class: 'oben' }, el('span', {}, tag(e.zeitpunkt)), el('span', {}, geld(e.betrag, 2, e.waehrung))),
     el('div', { class: 'kurz' }, titel(e)),
     el('div', { class: 'details' }, el('i', { class: 'farbe', style: `background:${FARBE[e.kraftstoff]}` }), e.kraftstoff,
       e.liter != null && el('span', {}, `${zahl(e.liter)} l`), e.preis != null && el('span', {}, `${geld(e.preis, 3, e.waehrung)}/l`), e.km != null && el('span', {}, `${zahl(e.km, 0)} km`))));
+  return wischzeile(inhalt, () => oeffne({ id: e.id, bearbeiten: true, schritte: 1 }), () => entferne(e, frisch));
 }
 
 // ---------- Übersicht ----------
@@ -89,23 +129,27 @@ function uebersicht() {
   const teil = eintraege.filter(imJahr), toyota = teil.filter(e => e.toyota);
   // Intervalle immer über alle Daten bilden, erst danach auf das Jahr eingrenzen.
   const iv = intervalle(eintraege).filter(imJahr), v = durchschnitt(iv), p = literpreisSchnitt(toyota), letztes = iv.at(-1);
-  const kennzahl = (name, wert, zusatz) => el('section', { class: 'karte' }, el('p', { class: 'leise' }, name), el('p', { class: 'wert' }, wert), el('p', { class: 'leise' }, zusatz));
+  const zurStatistik = ziel => () => { Object.assign(wahl, { seite: 'diagramme', kraftstoff: '', statistikJahr: wahl.jahr }); oeffne({ bereich: 'statistik' }); document.getElementById(ziel)?.scrollIntoView(); };
+  const kennzahl = (name, wert, bild, ziel, zusatz) => el('button', { class: 'karte kachel', onclick: zurStatistik(ziel) }, bild, el('p', { class: 'leise' }, name), el('p', { class: 'wert' }, wert), zusatz && el('p', { class: 'leise' }, zusatz));
+  const blau = FARBE['Super E5'], verlauf = iv.map(i => ({ t: +new Date(i.zeitpunkt), y: i.wert }));
+  const abschnitte = zeitabschnitte(wahl.jahr, toyota), jeAbschnitt = f => abschnitte.map(s => summe(toyota.filter(e => e.zeitpunkt.startsWith(s)), f));
   zeichne(
     kopf('Tankbuch', auswahl('Zeitraum', wahl.jahr, [['', 'Gesamt'], ...jahre().map(j => [j, j])], w => { wahl.jahr = w; uebersicht(); }, 'glas pille'), mehr),
     installHinweis, backupHinweis(),
-    el('section', { class: 'karte' }, el('p', { class: 'leise' }, 'Verbrauch Toyota'),
+    el('section', { class: 'karte' }, el('button', { class: 'kachel', onclick: zurStatistik('st-verbrauch') }, el('p', { class: 'leise' }, 'Verbrauch Toyota'),
       el('p', { class: 'gross' }, zahl(v, 1), ' ', el('small', {}, 'l/100 km')),
-      letztes && el('p', { class: 'leise' }, `Zuletzt ${zahl(letztes.wert, 1)} l/100 km am ${tag(letztes.zeitpunkt)}`),
-      el('button', { class: 'knopf', onclick: () => gehe('neu') }, symbol('kamera'), 'Neuer Eintrag')),
+      miniLinie(verlauf, blau, 52),
+      letztes && el('p', { class: 'leise' }, `Zuletzt ${zahl(letztes.wert, 1)} l/100 km am ${tag(letztes.zeitpunkt)}`)),
+      el('button', { class: 'knopf', onclick: () => oeffne({ bereich: 'neu' }) }, symbol('kamera'), 'Neuer Eintrag')),
     el('div', { class: 'raster2' },
-      kennzahl('Tankkosten', geld(summe(toyota, euro), 0), 'nur Toyota'),
-      kennzahl('Strecke', `${zahl(summe(toyota, e => e.km), 0)} km`, 'laut Notizen'),
-      kennzahl('Kosten je 100 km', v && p ? geld(v * p) : '–', 'Verbrauch × Ø-Preis'),
-      kennzahl('Ø Literpreis', geld(p, 3), 'nach Menge gewichtet')),
+      kennzahl('Tankkosten', geld(summe(toyota, euro), 0), miniBalken(jeAbschnitt(euro), blau), 'st-kosten', 'nur Toyota'),
+      kennzahl('Strecke', `${zahl(summe(toyota, e => e.km), 0)} km`, miniBalken(jeAbschnitt(e => e.km), blau), 'st-strecke'),
+      kennzahl('Kosten je 100 km', v && p ? geld(v * p) : '–', miniLinie(kostenJe100(iv, eintraege).map(i => ({ t: +new Date(i.zeitpunkt), y: i.kosten })), blau), 'st-kosten100', 'Verbrauch × Ø-Preis'),
+      kennzahl('Ø Literpreis', geld(p, 3), miniLinie(toyota.filter(e => e.preis != null).map(e => ({ t: zeit(e), y: preisEuro(e) })), blau), 'st-preis')),
     el('section', { class: 'karte' }, el('h2', {}, 'Nach Kraftstoff'), KRAFTSTOFFE.map(k => {
       const l = teil.filter(e => e.kraftstoff === k && !fehltBeleg(e));
       return l.length > 0 && el('div', { class: 'reihe' }, el('i', { class: 'farbe', style: `background:${FARBE[k]}` }),
-        el('div', {}, k, el('p', { class: 'leise' }, `${l.length} Einträge, ${zahl(summe(l, e => e.liter), 0)} l`)), el('span', {}, geld(summe(l, euro))));
+        el('div', {}, k, el('p', { class: 'leise' }, `${l.length} ${l.length === 1 ? 'Eintrag' : 'Einträge'}, ${zahl(summe(l, e => e.liter), 0)} l`)), el('span', {}, geld(summe(l, euro))));
     })),
     el('section', { class: 'karte' }, el('h2', {}, 'Zuletzt getankt'), teil.slice(0, 3).map(zeile)));
 }
@@ -174,6 +218,9 @@ function datenBlatt() {
 
 // ---------- Statistik ----------
 
+/** Monate des gewählten Jahres, sonst alle vorkommenden Jahre. */
+const zeitabschnitte = (j, liste) => j ? [...Array(12).keys()].map(m => `${j}-${String(m + 1).padStart(2, '0')}`) : [...new Set(liste.map(jahr))].sort();
+
 function statistik() {
   const teil = eintraege.filter(e => !fehltBeleg(e) && (!wahl.statistikJahr || jahr(e) === wahl.statistikJahr) && (!wahl.kraftstoff || e.kraftstoff === wahl.kraftstoff)).reverse();
   const arten = KRAFTSTOFFE.filter(k => teil.some(e => e.kraftstoff === k));
@@ -188,27 +235,31 @@ function statistik() {
 
   const mitPreis = teil.filter(e => e.preis != null), preise = mitPreis.map(preisEuro);
   const iv = intervalle(eintraege).filter(i => !wahl.statistikJahr || i.zeitpunkt.startsWith(wahl.statistikJahr)), mittel = durchschnitt(iv);
-  const karte = (name, ...k) => el('section', { class: 'karte' }, el('h2', {}, name), k);
-  const kosten = () => {
-    const jeMonat = !!wahl.statistikJahr;
-    const schluessel = jeMonat ? [...Array(12).keys()].map(m => `${wahl.statistikJahr}-${String(m + 1).padStart(2, '0')}`) : [...new Set(teil.map(jahr))].sort();
-    const gruppen = schluessel.map(s => {
+  const karte = (id, name, ...k) => el('section', { class: 'karte', id }, el('h2', {}, name), k);
+  const jeMonat = !!wahl.statistikJahr, zeigeToyota = !wahl.kraftstoff || wahl.kraftstoff === 'Super E5', kosten100 = kostenJe100(iv, eintraege);
+  const strecken = eintraege.filter(e => e.toyota && e.km && (!wahl.statistikJahr || jahr(e) === wahl.statistikJahr));
+  const jeZeit = (liste, reihen, titelText, id, ruhetext, einheit) => {
+    const gruppen = zeitabschnitte(wahl.statistikJahr, liste).map(s => {
       const d = new Date(+s.slice(0, 4), jeMonat ? +s.slice(5) - 1 : 0, 1);
       return { name: jeMonat ? d.toLocaleDateString('de-DE', { month: 'narrow' }) : s, lang: jeMonat ? d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }) : s,
-        teile: arten.map(k => ({ name: k, farbe: FARBE[k], wert: summe(teil.filter(e => e.kraftstoff === k && e.zeitpunkt.startsWith(s)), euro) })) };
+        teile: reihen.map(r => ({ name: r.name, farbe: r.farbe, wert: summe(liste.filter(e => r.passt(e) && e.zeitpunkt.startsWith(s)), r.wert) })) };
     });
-    return karte(jeMonat ? 'Kosten je Monat' : 'Kosten je Jahr', balken({ gruppen, serien: arten.map(k => ({ name: k, farbe: FARBE[k] })), ruhetext: `Zusammen ${geld(summe(teil, euro), 0)}. Tippe auf einen Balken.`, einheit: '€' }));
+    return karte(id, `${titelText} je ${jeMonat ? 'Monat' : 'Jahr'}`, balken({ gruppen, serien: reihen, ruhetext, einheit }));
   };
   const marken = Object.entries(Object.groupBy?.(teil.filter(e => e.marke), e => e.marke) ?? gruppiere(teil.filter(e => e.marke), e => e.marke)).sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
   zeichne(oben,
-    mitPreis.length > 0 && karte('Literpreis', linien({
+    mitPreis.length > 0 && karte('st-preis', 'Literpreis', linien({
       serien: arten.map(k => ({ name: k, farbe: FARBE[k], punkte: mitPreis.filter(e => e.kraftstoff === k).map(e => ({ t: zeit(e), y: preisEuro(e), text: `${tag(e.zeitpunkt)}: ${geld(preisEuro(e), 3)}, ${e.kraftstoff}, ${titel(e)}` })) })).filter(s => s.punkte.length),
       ruhetext: `Von ${geld(Math.min(...preise), 3)} bis ${geld(Math.max(...preise), 3)}. Tippe ins Diagramm zum Ablesen.` })),
-    (!wahl.kraftstoff || wahl.kraftstoff === 'Super E5') && iv.length > 0 && karte('Verbrauch Toyota', linien({
+    zeigeToyota && iv.length > 0 && karte('st-verbrauch', 'Verbrauch Toyota', linien({
       serien: [{ name: 'Verbrauch', farbe: FARBE['Super E5'], punkte: iv.map(i => ({ t: +new Date(i.zeitpunkt), y: i.wert, text: `${tag(i.zeitpunkt)}: ${zahl(i.wert, 1)} l/100 km auf ${zahl(i.km, 0)} km` })) }],
       stellen: 1, linie: mittel, ruhetext: `Durchschnitt ${zahl(mittel, 1)} l/100 km aus ${iv.length} Tankfüllungen` })),
-    kosten(),
-    marken.length > 0 && karte('Tankstellen', el('table', { class: 'tabelle' }, el('thead', {}, el('tr', {}, ['Marke', 'Anzahl', 'Ø €/l'].map(t => el('th', {}, t)))),
+    jeZeit(teil, arten.map(k => ({ name: k, farbe: FARBE[k], passt: e => e.kraftstoff === k, wert: euro })), 'Kosten', 'st-kosten', `Zusammen ${geld(summe(teil, euro), 0)}. Tippe auf einen Balken.`, '€'),
+    zeigeToyota && kosten100.length > 0 && karte('st-kosten100', 'Kosten je 100 km', linien({
+      serien: [{ name: 'Kosten', farbe: FARBE['Super E5'], punkte: kosten100.map(i => ({ t: +new Date(i.zeitpunkt), y: i.kosten, text: `${tag(i.zeitpunkt)}: ${geld(i.kosten)} je 100 km` })) }],
+      stellen: 1, ruhetext: `Toyota, von ${geld(Math.min(...kosten100.map(i => i.kosten)))} bis ${geld(Math.max(...kosten100.map(i => i.kosten)))} je 100 km` })),
+    zeigeToyota && strecken.length > 0 && jeZeit(strecken, [{ name: 'Strecke', farbe: FARBE['Super E5'], passt: () => true, wert: e => e.km }], 'Strecke', 'st-strecke', `Zusammen ${zahl(summe(strecken, e => e.km), 0)} km. Tippe auf einen Balken.`, 'km'),
+    marken.length > 0 && karte('st-marken', 'Tankstellen', el('table', { class: 'tabelle' }, el('thead', {}, el('tr', {}, ['Marke', 'Anzahl', 'Ø €/l'].map(t => el('th', {}, t)))),
       el('tbody', {}, marken.map(([m, l]) => el('tr', {}, el('td', {}, m), el('td', {}, l.length), el('td', {}, zahl(literpreisSchnitt(l), 3))))))));
 }
 
@@ -276,23 +327,20 @@ function liste() {
   fuelle();
 }
 
-const zurueckKnopf = tun => el('button', { class: 'glas rund', 'aria-label': 'Zurück', onclick: tun }, symbol('zurueck'));
+const zurueckKnopf = () => el('button', { class: 'glas rund', 'aria-label': 'Zurück', onclick: () => zurueck() }, symbol('zurueck'));
 
-async function detail(id) {
-  const e = eintraege.find(x => x.id === id), herkunft = bereich, hoehe = scrollY;
-  if (!e) return;
-  const zurueck = () => { gehe(herkunft); scrollTo(0, hoehe); };
+async function detail(e) {
+  const id = e.id;
   const v = intervalle(eintraege).find(i => i.id === id)?.wert;
   const reihe = (n, w) => w && el('div', { class: 'reihe' }, el('span', {}, n), el('span', {}, w));
   const fotoplatz = el('div');
-  zeichne(el('header', { class: 'kopf' }, zurueckKnopf(zurueck), el('button', { class: 'glas pille', onclick: () => formular(e, () => detail(id), zurueck) }, fehltBeleg(e) ? 'Beleg nachtragen' : 'Bearbeiten')),
+  zeichne(el('header', { class: 'kopf' }, zurueckKnopf(), el('button', { class: 'glas pille', onclick: () => oeffne({ id, bearbeiten: true, schritte: 2 }) }, fehltBeleg(e) ? 'Beleg nachtragen' : 'Bearbeiten')),
     el('h1', { style: 'margin-bottom:14px' }, titel(e)), fotoplatz,
     el('section', { class: 'karte' }, reihe('Datum', tag(e.zeitpunkt) + (e.uhrzeit ? `, ${e.zeitpunkt.slice(11)} Uhr` : '')), reihe('Kraftstoff', e.kraftstoff), reihe('Menge', e.liter == null ? '–' : `${zahl(e.liter)} l`),
       reihe('Literpreis', geld(e.preis, 3, e.waehrung)), reihe('Betrag', geld(e.betrag, 2, e.waehrung)), e.waehrung !== 'EUR' && reihe('In Euro (ca.)', geld(euro(e)))),
     el('section', { class: 'karte' }, reihe('Fahrzeug', e.toyota ? 'Toyota' : 'Anderes Fahrzeug'), reihe('Gefahren', e.km == null ? '–' : `${zahl(e.km, 0)} km`), reihe('Verbrauch', v ? `${zahl(v, 1)} l/100 km` : 'nicht berechnet')),
     (e.marke || e.ort) && el('section', { class: 'karte' }, reihe('Tankstelle', e.marke), reihe('Straße', e.strasse), reihe('Ort', e.ort)),
     e.notiz && el('section', { class: 'karte' }, el('p', {}, e.notiz)));
-  scrollTo(0, 0);
   if (!e.foto) return;
   try {
     const f = await db.ladeFoto(id);
@@ -301,21 +349,29 @@ async function detail(id) {
 }
 
 function vollbild(u) {
-  const d = el('dialog', { class: 'voll', onclose: () => d.remove() }, el('img', { src: u, alt: 'Beleg', onclick: e => e.target.classList.toggle('zoom') }), el('button', { class: 'rund', 'aria-label': 'Schließen', onclick: () => d.close() }, symbol('zu')));
+  const zu = () => history.back();
+  const d = el('dialog', { class: 'voll', oncancel: e => { e.preventDefault(); zu(); }, onclose: () => d.remove() }, el('img', { src: u, alt: 'Beleg', onclick: e => e.target.classList.toggle('zoom') }), el('button', { class: 'rund', 'aria-label': 'Schließen', onclick: zu }, symbol('zu')));
+  history.replaceState({ ...ort(), y: scrollY }, '');
+  history.pushState(ort(), ''); // damit Zurückwischen nur das Foto schließt
   document.body.append(d);
   d.showModal();
 }
 
 // ---------- Formular ----------
 
-function formular(alt, abbrechen, nachLoeschen) {
-  const e = alt ? { ...alt } : { id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, zeitpunkt: jetzt(), uhrzeit: true, kraftstoff: 'Super E5', liter: null, preis: null, betrag: null, waehrung: 'EUR', kurs: 1, km: null, voll: true, toyota: true, verbrauchZaehlt: true, marke: '', strasse: '', ort: '', land: 'DE', lat: null, lon: null, ungefaehr: true, foto: false, notiz: '', quelle: 'app' };
+let entwurf; // angefangener neuer Eintrag, falls man versehentlich zurückwischt
+
+function formular(alt, schritte) {
+  if (!alt && entwurf && !entwurf.foto && entwurf.e.km == null && entwurf.e.betrag == null) entwurf = undefined;
+  const e = alt ? { ...alt } : entwurf ? entwurf.e : { id: `app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, zeitpunkt: jetzt(), uhrzeit: true, kraftstoff: 'Super E5', liter: null, preis: null, betrag: null, waehrung: 'EUR', kurs: 1, km: null, voll: true, toyota: true, verbrauchZaehlt: true, marke: '', strasse: '', ort: '', land: 'DE', lat: null, lon: null, ungefaehr: true, foto: false, notiz: '', quelle: 'app' };
   let foto = null, lauf = 0;
+  const fortgesetzt = !alt && !!entwurf;
+  if (!alt) { entwurf ??= { e, foto: null }; foto = entwurf.foto; }
   const felder = {}, status = el('p', { class: 'status', 'aria-live': 'polite', hidden: true }), warnung = el('p', { class: 'status warn', 'aria-live': 'polite', hidden: true });
   const bildplatz = el('div');
 
   const zahlfeld = (name, k, n, einheit, klasse = '') => {
-    const i = el('input', { inputmode: 'decimal', placeholder: '–', autocomplete: 'off', oninput: () => { e[k] = lies(i.value); pruefe(); } });
+    const i = el('input', { inputmode: 'decimal', placeholder: k === 'km' ? '0' : '–', autocomplete: 'off', oninput: () => { e[k] = lies(i.value); pruefe(); } });
     felder[k] = () => { i.value = e[k] == null ? '' : e[k].toLocaleString('de-DE', { maximumFractionDigits: n, minimumFractionDigits: k === 'km' ? 0 : n, useGrouping: false }); };
     return el('label', { class: `feld ${klasse}` }, el('span', {}, name), i, el('span', { class: 'einheit' }, einheit));
   };
@@ -361,6 +417,7 @@ function formular(alt, abbrechen, nachLoeschen) {
       localStorage.setItem('erkennungGeladen', '1');
       if (meiner !== lauf || !status.isConnected) return;
       foto = r.foto;
+      if (!alt) entwurf.foto = foto;
       zeigeFoto(foto);
       const b = bekannteTankstelle(r.daten, eintraege), fehlt = [];
       if (b.tag) { e.zeitpunkt = `${b.tag}T${b.zeit ?? '12:00'}`; e.uhrzeit = !!b.zeit; } else fehlt.push('Datum');
@@ -378,7 +435,7 @@ function formular(alt, abbrechen, nachLoeschen) {
       console.error(x);
       if (meiner !== lauf) return;
       foto = await verkleinere(datei).catch(() => null);
-      if (foto) zeigeFoto(foto);
+      if (foto) { zeigeFoto(foto); if (!alt && entwurf) entwurf.foto = foto; }
       status.className = 'status warn';
       status.textContent = `Der Beleg konnte nicht gelesen werden${navigator.onLine ? '' : ', weil die Texterkennung noch nicht geladen ist und du offline bist'}. Du kannst die Werte von Hand eintragen.`;
     }
@@ -398,12 +455,11 @@ function formular(alt, abbrechen, nachLoeschen) {
     e.geaendert = Date.now();
     try {
       await db.sichere(e, foto);
+      if (!alt) entwurf = undefined;
       await neuLaden();
       navigator.storage?.persist?.();
       const v = intervalle(eintraege).find(i => i.id === e.id)?.wert;
-      bereich = 'eintraege';
-      gehe('eintraege');
-      if (alt) detail(e.id);
+      if (alt) zurueck(); else gehe('eintraege');
       meldung(v ? `Gespeichert. Verbrauch: ${zahl(v, 1)} l/100 km.` : 'Gespeichert.');
       positionenVerfeinern();
     } catch (x) { fehler(x); sichern.disabled = false; }
@@ -415,9 +471,9 @@ function formular(alt, abbrechen, nachLoeschen) {
   };
   const bekannte = [...new Map(eintraege.filter(x => x.strasse && x.ort).map(x => [`${x.marke}, ${x.strasse}, ${ortKurz(x)}`, x]))].slice(0, 15);
 
-  zeichne(alt ? el('header', { class: 'kopf' }, zurueckKnopf(abbrechen), el('h1', { style: 'font-size:22px' }, fehltBeleg(alt) ? 'Beleg nachtragen' : 'Bearbeiten')) : kopf('Neuer Eintrag'),
+  zeichne(alt ? el('header', { class: 'kopf' }, zurueckKnopf(), el('h1', { style: 'font-size:22px' }, fehltBeleg(alt) ? 'Beleg nachtragen' : 'Bearbeiten')) : kopf('Neuer Eintrag'),
     el('section', { class: 'karte' }, bildplatz, el('div', { class: 'wahl' }, fotoKnopf('Fotografieren', true, ''), fotoKnopf('Foto wählen', false, 'zweit')), status),
-    el('section', { class: 'karte' }, zahlfeld('Gefahrene km', 'km', 1, 'km', 'km'), el('p', { class: 'leise' }, 'Seit dem letzten Tanken. Danach den Tageszähler auf null stellen.')),
+    el('section', { class: 'karte km-karte' }, zahlfeld('Gefahrene Kilometer', 'km', 1, 'km', 'km'), el('p', { class: 'leise' }, 'Seit dem letzten Tanken. Danach den Tageszähler auf null stellen.')),
     el('section', { class: 'karte' }, el('h2', {}, 'Vom Beleg'),
       el('label', { class: 'feld' }, el('span', {}, 'Datum'), datum), el('label', { class: 'feld' }, el('span', {}, 'Uhrzeit'), uhr),
       wahlfeld('Kraftstoff', 'kraftstoff', KRAFTSTOFFE.map(k => [k, k])), zahlfeld('Menge', 'liter', 2, 'l'), zahlfeld('Literpreis', 'preis', 3, 'je l'), zahlfeld('Betrag', 'betrag', 2, ''),
@@ -427,12 +483,10 @@ function formular(alt, abbrechen, nachLoeschen) {
       textfeld('Marke', 'marke', 'z. B. Aral'), textfeld('Straße', 'strasse', 'Straße und Nummer'), textfeld('Ort', 'ort', 'PLZ und Ort'), wahlfeld('Land', 'land', ['DE', 'AT', 'CH', 'LU', 'FR', 'IT', 'NL', 'BE'].map(l => [l, l]))),
     el('section', { class: 'karte' }, wahlfeld('Fahrzeug', 'toyota', [['true', 'Toyota'], ['false', 'Anderes']], () => { e.verbrauchZaehlt = e.toyota; zeigeAlles(); }), schalter('Vollgetankt', 'voll'), schalter('Zählt für den Verbrauch', 'verbrauchZaehlt'), textfeld('Notiz', 'notiz', 'Optional')),
     sichern,
-    alt && el('button', { class: 'knopf weg', onclick: async () => {
-      if (!confirm('Diesen Eintrag mit Foto endgültig löschen?')) return;
-      try { await db.loesche(alt.id); await neuLaden(); nachLoeschen(); meldung('Eintrag gelöscht.'); } catch (x) { fehler(x); }
-    } }, 'Eintrag löschen'));
+    fortgesetzt && el('button', { class: 'knopf weg', onclick: () => { entwurf = undefined; frisch(); } }, 'Eingaben verwerfen'),
+    alt && el('button', { class: 'knopf weg', onclick: () => entferne(alt, () => zurueck(schritte)) }, 'Eintrag löschen'));
   zeigeAlles();
-  scrollTo(0, 0);
+  if (fortgesetzt && foto) zeigeFoto(foto);
   if (alt?.foto) db.ladeFoto(alt.id).then(f => f && !foto && bildplatz.isConnected && zeigeFoto(f)).catch(console.error);
   if (!alt) ladeErkennung().then(() => localStorage.setItem('erkennungGeladen', '1')).catch(() => {}); // schon laden, während du fotografierst
 }
@@ -460,7 +514,7 @@ async function dienst() {
 
 try {
   await neuLaden();
-  gehe('uebersicht');
+  zeige();
 } catch (e) {
   fehler(e);
   inhalt.append(el('p', { class: 'karte' }, 'Der Speicher dieses Browsers ist nicht verfügbar. Öffne Tankbuch nicht im privaten Modus.'));

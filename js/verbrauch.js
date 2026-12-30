@@ -11,6 +11,12 @@ export function intervalle(eintraege) {
   return erg;
 }
 
+/** Kraftstoffkosten je 100 km für jedes Intervall, zum Literpreis der abschließenden Tankfüllung. */
+export function kostenJe100(liste, eintraege) {
+  const nach = new Map(eintraege.map(e => [e.id, e]));
+  return liste.map(i => ({ ...i, kosten: i.wert * preisEuro(nach.get(i.id)) })).filter(i => i.kosten > 0);
+}
+
 /** Nach Strecke gewichteter Durchschnitt. */
 export function durchschnitt(liste) {
   const km = liste.reduce((s, i) => s + i.km, 0);

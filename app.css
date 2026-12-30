@@ -65,6 +65,24 @@ select.pille { appearance: none; -webkit-appearance: none; text-align: center; }
 .mini { width: 44px; height: 58px; border-radius: 9px; background: var(--feld); display: grid; place-items: center; overflow: hidden; color: var(--leise); flex: none; }
 .mini img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 
+button.karte { display: block; width: 100%; }
+.kachel { width: 100%; text-align: left; }
+.kachel:active { opacity: .6; }
+.mini-diagramm { display: block; width: 100%; margin-bottom: 10px; overflow: visible; }
+.gross + .mini-diagramm { margin: 12px 0 8px; }
+.mini-diagramm .flaeche { opacity: .13; }
+section[id^=st-] { scroll-margin-top: calc(env(safe-area-inset-top) + 12px); }
+
+.wisch { position: relative; overflow: hidden; margin: 0 -16px; border-top: 1px solid var(--linie); }
+h2 + .wisch, .wisch:first-child { border: 0; }
+.wisch .zeile { position: relative; border: 0; padding: 10px 16px; background: var(--karte); transition: transform .25s cubic-bezier(.2,.8,.2,1); touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.wisch.zieht .zeile { transition: none; }
+.wisch img { pointer-events: none; }
+.aktionen { position: absolute; inset: 0 0 0 auto; width: 152px; display: flex; visibility: hidden; }
+.wisch.zieht .aktionen, .wisch.offen .aktionen { visibility: visible; }
+.aktionen button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: #fff; font-size: 12px; font-weight: 600; }
+.aktionen .aendern { background: #1c66c4; } .aktionen .entfernen { background: #c62828; }
+
 .umschalter { display: flex; padding: 3px; border-radius: 22px; background: var(--feld); margin-bottom: 14px; }
 .umschalter button { flex: 1; min-height: 38px; border-radius: 19px; font-weight: 500; font-size: 15px; }
 .umschalter button[aria-pressed=true] { background: var(--karte); box-shadow: 0 1px 5px rgba(0,0,0,.14); }
@@ -97,7 +115,12 @@ label.feld input:not([type=checkbox]), label.feld select, label.feld textarea { 
 label.feld select { appearance: none; -webkit-appearance: none; text-align-last: right; color: var(--akzent); }
 label.feld input[type=date], label.feld input[type=time] { flex: none; }
 label.feld .einheit { color: var(--leise); min-width: 34px; }
-label.feld.km input { font-size: 28px; font-weight: 650; }
+label.feld.km { flex-wrap: wrap; gap: 8px 12px; min-height: 0; margin-bottom: 8px; }
+label.feld.km > span:first-child { width: 100%; font-size: 18px; font-weight: 650; }
+label.feld.km input:not([type=checkbox]) { height: 64px; padding: 0 16px; border-radius: 16px; border: 2px solid var(--akzent); background: color-mix(in srgb, var(--akzent) 9%, var(--karte)); font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+label.feld.km input::placeholder { color: color-mix(in srgb, var(--leise) 55%, transparent); }
+label.feld.km .einheit { font-size: 22px; font-weight: 600; min-width: 0; }
+.km-karte { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--akzent) 45%, transparent); }
 label.feld input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 52px; height: 32px; border-radius: 16px; background: var(--linie); position: relative; transition: .2s; margin: 0; flex: none; }
 label.feld input[type=checkbox]::after { content: ""; position: absolute; width: 28px; height: 28px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: .2s; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
 label.feld input[type=checkbox]:checked { background: #2a9d4a; } label.feld input[type=checkbox]:checked::after { left: 22px; }

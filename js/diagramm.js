@@ -84,3 +84,24 @@ export function balken({ gruppen, serien, hoehe = 190, ruhetext, einheit }) {
   g.addEventListener('pointermove', zeige);
   return el('div', {}, info, g, serien.length > 1 && legende(serien));
 }
+
+/** Kleine Verlaufslinie ohne Achsen. Viele Werte werden zu höchstens 24 Zeitabschnitten gemittelt. */
+export function miniLinie(punkte, farbe, hoehe = 34) {
+  const g = svg('svg', { viewBox: `0 0 120 ${hoehe}`, preserveAspectRatio: 'none', class: 'mini-diagramm', style: `height:${hoehe}px`, 'aria-hidden': 'true' });
+  if (punkte.length < 2) return g;
+  const t0 = Math.min(...punkte.map(p => p.t)), t1 = Math.max(...punkte.map(p => p.t)), n = Math.min(24, punkte.length), f = [];
+  for (const p of punkte) (f[Math.min(n - 1, Math.floor((p.t - t0) / (t1 - t0 || 1) * n))] ??= []).push(p);
+  const w = f.filter(Boolean).map(a => ({ t: a.reduce((s, p) => s + p.t, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length }));
+  if (w.length < 2) return g;
+  const a = w[0].t, b = w.at(-1).t, ys = w.map(p => p.y), min = Math.min(...ys), sp = Math.max(...ys) - min || 1;
+  const xy = w.map(p => `${((p.t - a) / (b - a) * 120).toFixed(1)},${(3 + (hoehe - 6) * (1 - (p.y - min) / sp)).toFixed(1)}`);
+  g.append(svg('polygon', { points: `0,${hoehe} ${xy.join(' ')} 120,${hoehe}`, style: `fill:${farbe}`, class: 'flaeche' }), svg('polyline', { points: xy.join(' '), style: `stroke:${farbe}`, class: 'linie', 'vector-effect': 'non-scaling-stroke' }));
+  return g;
+}
+
+export function miniBalken(werte, farbe, hoehe = 34) {
+  const g = svg('svg', { viewBox: `0 0 120 ${hoehe}`, preserveAspectRatio: 'none', class: 'mini-diagramm', style: `height:${hoehe}px`, 'aria-hidden': 'true' });
+  const max = Math.max(...werte, 1), feld = 120 / werte.length, b = feld * 0.68;
+  werte.forEach((w, i) => { if (w > 0) { const h = Math.max(1.5, w / max * hoehe); g.append(svg('rect', { x: feld * i + (feld - b) / 2, y: hoehe - h, width: b, height: h, rx: 1.5, style: `fill:${farbe}` })); } });
+  return g;
+}
