@@ -1,0 +1,5 @@
+Tankbuch-*.json
+*.jpg
+*.jpeg
+*.pdf
+.DS_Store
